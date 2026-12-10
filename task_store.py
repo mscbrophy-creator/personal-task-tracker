@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 STATUSES = ["To do", "In progress", "Waiting for approval", "Waiting for someone", "Done"]
 PRIORITIES = ["High", "Medium", "Low"]
-CATEGORIES = ["Appointments", "Household", "Shopping", "Travel", "Personal admin", "Other"]
+CATEGORIES = ["Pet care", "Pet insurance", "Bills and records", "Appointments",
+              "Household", "Shopping", "Travel", "Personal admin", "Other"]
 
 class Task(TypedDict):
     id: str
@@ -85,20 +86,31 @@ def demo_tasks(on: date) -> list[Task]:
     def day(offset: int) -> str:
         return (on + timedelta(days=offset)).isoformat()
     return [
-        make_task("Book a dentist appointment", category="Appointments", priority="High",
-                  due=day(0), next_action="Ask which morning works best.",
-                  notes="Fictional example. Preference: a morning appointment."),
-        make_task("Arrange a plumber", status="Waiting for approval", category="Household",
-                  priority="High", due=day(-1), next_action="Get approval for the quote.",
-                  notes="Fictional example. Two quotes have been requested."),
-        make_task("Research a birthday gift", status="In progress", category="Shopping",
-                  due=day(2), next_action="Shortlist three options.", notes="Fictional example."),
-        make_task("Confirm airport transfer", status="Waiting for someone", category="Travel",
-                  due=day(1), next_action="Follow up with the driver.", notes="Fictional example."),
-        make_task("Compare home cleaning services", category="Household", priority="Low",
-                  next_action="Compare availability and quotes.", notes="Fictional example."),
-        make_task("Collect dry cleaning", status="Done", category="Personal admin",
-                  due=day(-2), notes="Fictional example. Collected and checked."),
+        make_task("Request vet records", category="Pet care", priority="High", due=day(0),
+                  next_action="Request the itemised invoice and visit records from the vet.",
+                  notes="Fictional example. Use the owner's authorised contact process. "
+                        "Check that the records cover the visit needed for the insurance claim."),
+        make_task("Follow up on pet insurance reimbursement", status="Waiting for someone",
+                  category="Pet insurance", priority="High", due=day(-1),
+                  next_action="Ask the insurer for the claim status and expected reimbursement date.",
+                  notes="Fictional example. Claim reference: DEMO-001. "
+                        "Log the response and the next follow-up date. Escalate a missing document or decision."),
+        make_task("Prepare pet insurance claim", status="In progress", category="Pet insurance",
+                  due=day(2), next_action="Match the invoice and vet records to the insurer's document checklist.",
+                  notes="Fictional example. Once documents are complete and submission is authorised, "
+                        "submit the claim and keep its reference. Then create a reimbursement follow-up task."),
+        make_task("Reschedule personal training sessions", status="Waiting for approval",
+                  category="Appointments", due=day(1),
+                  next_action="Confirm the preferred replacement times before calling the gym.",
+                  notes="Fictional example. Check the cancellation policy and ask for approval of any fee. "
+                        "After confirmation, update the calendar and send the new booking details."),
+        make_task("Arrange a household repair", category="Household", priority="High",
+                  next_action="Compare provider availability and request a written quote.",
+                  notes="Fictional example. Agree a spending limit before booking. "
+                        "Ask for approval if the quote exceeds that limit."),
+        make_task("Reconcile a vet bill", status="Done", category="Bills and records",
+                  due=day(-2), notes="Fictional example only. Invoice matched to the receipt and filed. "
+                                    "No real bill was paid and no real claim was submitted."),
     ]
 
 class LocalStore:

@@ -12,6 +12,8 @@ The demo explores a practical question: how can a personal assistant keep track 
 - Inspect the matching tasks with views, search, and filters.
 - Download all tasks as a CSV.
 - Try six fictional errands and reset the examples.
+- Explore vet records, vet bills, pet insurance claims, reimbursement follow-ups,
+  gym rescheduling, and household repairs, each with a clear next action.
 - Use a warm cream and sage interface with a small original SVG illustration.
 
 ## Demo behaviour
