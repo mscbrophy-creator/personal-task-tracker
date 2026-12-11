@@ -15,7 +15,7 @@ from pathlib import Path
 import streamlit as st
 
 from task_store import (
-    CATEGORIES, PRIORITIES, STATUSES, LocalStore, Task, demo_tasks, due_label,
+    CATEGORIES, DECISION_VIEW, PRIORITIES, STATUSES, LocalStore, Task, demo_tasks, due_label,
     make_task, select_view, sort_tasks, timestamp, today,
 )
 
@@ -87,9 +87,15 @@ def task_form(existing: Task | None = None) -> None:
         a, b = st.columns(2)
         category = a.selectbox("Category", CATEGORIES,
                                index=CATEGORIES.index(existing["category"]) if existing else 0, key="task_category")
-        due = b.date_input("Due date (optional)",
+        a, b = st.columns(2)
+        due = a.date_input("Due date (optional)",
                            value=date.fromisoformat(existing["due"]) if existing and existing["due"] else None,
                            format="YYYY-MM-DD", key="task_due")
+        follow_up = b.date_input("Follow-up date (optional)",
+                                 value=date.fromisoformat(existing["follow_up"])
+                                 if existing and existing.get("follow_up") else None,
+                                 format="YYYY-MM-DD", key="task_follow_up",
+                                 help="When to check back with someone about this task.")
         next_action = st.text_input("Next action or approval needed",
                                     value=existing["next_action"] if existing else "",
                                     max_chars=300, key="task_next")
@@ -98,7 +104,8 @@ def task_form(existing: Task | None = None) -> None:
         submitted = st.form_submit_button("Save task", type="primary", key="save_task")
     if submitted:
         try:
-            task = make_task(title, status, priority, category, due.isoformat() if due else "", next_action, notes)
+            task = make_task(title, status, priority, category, due.isoformat() if due else "", next_action, notes,
+                             follow_up=follow_up.isoformat() if follow_up else "")
             if existing:
                 task.update(id=existing["id"], created=existing["created"], version=existing["version"] + 1)
             save_task(task, existing)
@@ -163,7 +170,7 @@ except (OSError, sqlite3.Error):
     st.error("Tasks could not be read. Your saved file has not been changed. Please restart the app.")
     st.stop()
 
-views = ["All", "Open", "Overdue", "Waiting", "Done"]
+views = ["All", "Open", "Follow-ups due", DECISION_VIEW, "Overdue", "Waiting", "Done"]
 counts = {view: len(select_view(tasks, view, on)) for view in views}
 with st.grid(4, min_column_width=150):
     st.metric("Open tasks", counts["Open"], border=True, help="Every task that is not Done.")
@@ -203,21 +210,50 @@ elif due_filter == "No due date":
     visible = [t for t in visible if not t["due"]]
 visible = sort_tasks(visible)
 
-with st.container(border=True):
-    st.subheader("Little things to take care of", anchor=False)
-    st.caption(f"Showing {len(visible)} of {len(tasks)} tasks. Sorted by unfinished first, due date, then priority.")
-    if visible:
-        rows = [{"Task": t["title"], "Status": t["status"], "Priority": t["priority"],
-                 "Category": t["category"], "Due date": t["due"] or "Not set",
-                 "Timing": due_label(t, on), "Next action": t["next_action"]} for t in visible]
-        st.dataframe(rows, hide_index=True, alt="Tasks matching the selected view and filters, with due dates and next actions.")
-    elif tasks:
-        st.info("No tasks match this view. Choose All or adjust the filters.")
-    else:
-        st.info("Your list is empty. Use Add task to capture your first errand.")
+if view == DECISION_VIEW:
+    if not visible:
+        st.info("No decisions match these filters." if counts[DECISION_VIEW] else "You’re all caught up. No decisions are waiting.")
+    for pending in visible:
+        with st.container(border=True):
+            st.subheader(pending["title"], anchor=False)
+            st.text(pending["next_action"] or "What would you like Charlene to do next?")
+            if pending["notes"]:
+                st.text(pending["notes"])
+            with st.form(f"decision_{pending['id']}", border=False):
+                reply = st.text_input("Your decision", placeholder="For example, please book the 9 am session.",
+                                      max_chars=250, key=f"reply_{pending['id']}")
+                submit = st.form_submit_button("Save decision", key=f"resolve_{pending['id']}")
+            if submit:
+                if not reply.strip():
+                    st.error("Enter your choice or the change you would like.")
+                else:
+                    updated = pending.copy()
+                    updated.update(status="In progress", next_action=reply.strip(),
+                                   notes=(pending["notes"] + "\n\nDecision on " + on.isoformat() + ": " + reply.strip()).strip(),
+                                   updated=timestamp(), version=pending["version"] + 1)
+                    try:
+                        save_task(updated, pending)
+                    except (ValueError, OSError, sqlite3.Error) as error:
+                        st.error(str(error) if isinstance(error, ValueError) else "The decision could not be saved. Try again.")
+                    else:
+                        finish("Decision saved. The task is now in progress.")
+else:
+    with st.container(border=True):
+        st.subheader("Little things to take care of", anchor=False)
+        st.caption(f"Showing {len(visible)} of {len(tasks)} tasks. Sorted by unfinished first, due date, then priority.")
+        if visible:
+            rows = [{"Task": t["title"], "Status": t["status"], "Priority": t["priority"],
+                     "Category": t["category"], "Follow-up date": t.get("follow_up") or "Not set",
+                     "Due date": t["due"] or "Not set",
+                     "Timing": due_label(t, on), "Next action": t["next_action"]} for t in visible]
+            st.dataframe(rows, hide_index=True, alt="Tasks matching the selected view and filters, with due dates and next actions.")
+        elif tasks:
+            st.info("No tasks match this view. Choose All or adjust the filters.")
+        else:
+            st.info("Your list is empty. Use Add task to capture your first errand.")
 
 # 4. Select a task to see its notes, change its details, or complete it.
-if visible:
+if visible and view != DECISION_VIEW:
     st.subheader("Review or update a task", anchor=False)
     lookup = {t["id"]: t for t in visible}
     selected = st.selectbox("Choose a task", list(lookup), index=None, key="selected_task",
@@ -228,6 +264,8 @@ if visible:
         with st.container(border=True):
             st.subheader(task["title"], anchor=False)
             st.text(f"{task['status']} | {task['priority']} priority | {task['category']} | {due_label(task, on)}")
+            if task.get("follow_up"):
+                st.text(f"Follow-up date: {task['follow_up']}")
             if task["next_action"]:
                 st.markdown("**Next action**")
                 st.text(task["next_action"])
@@ -259,10 +297,12 @@ with st.container(horizontal=True):
 with st.expander("How to use this tracker"):
     st.markdown("""1. **Add task**: enter the errand, status, priority, and an optional due date.
 2. **Next action**: say what you need to do, or whose approval you need.
-3. **Show tasks**: choose All, Open, Overdue, Waiting, or Done to inspect the matching tasks.
+3. **Needs Anne’s decision**: set a task to Waiting for approval, put the question in Next action, and add options or a recommendation in Notes.
 4. **Review or update**: choose a task, then edit it or mark it Done.
 5. **Download**: export all tasks, even when the list is filtered.
 
+Follow-ups due shows open tasks scheduled for a check-in today or earlier. Move the follow-up
+date after a check-in, or clear it when no further follow-up is needed.
 Waiting tasks may also be overdue. A task due today becomes overdue tomorrow unless it is Done.
 Next 7 days includes today and the following six days. Due dates organise the list; they do not send reminders.
 """)

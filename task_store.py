@@ -14,6 +14,7 @@ STATUSES = ["To do", "In progress", "Waiting for approval", "Waiting for someone
 PRIORITIES = ["High", "Medium", "Low"]
 CATEGORIES = ["Pet care", "Pet insurance", "Bills and records", "Appointments",
               "Household", "Shopping", "Travel", "Personal admin", "Other"]
+DECISION_VIEW = "Needs Anne’s decision"
 
 class Task(TypedDict):
     id: str
@@ -22,6 +23,7 @@ class Task(TypedDict):
     priority: str
     category: str
     due: str
+    follow_up: str
     next_action: str
     notes: str
     created: str
@@ -35,7 +37,8 @@ def timestamp() -> str:
     return datetime.now(ZoneInfo("Africa/Johannesburg")).isoformat(timespec="microseconds")
 
 def make_task(title: str, status: str = "To do", priority: str = "Medium",
-              category: str = "Other", due: str = "", next_action: str = "", notes: str = "") -> Task:
+              category: str = "Other", due: str = "", next_action: str = "", notes: str = "",
+              *, follow_up: str = "") -> Task:
     title = title.strip()
     if not title:
         raise ValueError("Please enter a task name.")
@@ -45,9 +48,11 @@ def make_task(title: str, status: str = "To do", priority: str = "Medium",
         raise ValueError("Choose a listed status, priority, and category.")
     if due:
         date.fromisoformat(due)
+    if follow_up:
+        date.fromisoformat(follow_up)
     now = timestamp()
     return Task(id=uuid4().hex, title=title, status=status, priority=priority,
-                category=category, due=due, next_action=next_action.strip(),
+                category=category, due=due, follow_up=follow_up, next_action=next_action.strip(),
                 notes=notes.strip(), created=now, updated=now, version=1)
 
 def is_overdue(task: Task, on: date) -> bool:
@@ -68,6 +73,11 @@ def due_label(task: Task, on: date) -> str:
     return f"Due in {days} days"
 
 def select_view(tasks: list[Task], view: str, on: date) -> list[Task]:
+    if view == DECISION_VIEW:
+        return [t for t in tasks if t["status"] == "Waiting for approval"]
+    if view == "Follow-ups due":
+        return [t for t in tasks if t["status"] != "Done" and t.get("follow_up")
+                and date.fromisoformat(t["follow_up"]) <= on]
     if view == "Open":
         return [t for t in tasks if t["status"] != "Done"]
     if view == "Overdue":
@@ -96,14 +106,14 @@ def demo_tasks(on: date) -> list[Task]:
                   notes="Fictional example. Claim reference: DEMO-001. "
                         "Log the response and the next follow-up date. Escalate a missing document or decision."),
         make_task("Prepare pet insurance claim", status="In progress", category="Pet insurance",
-                  due=day(2), next_action="Match the invoice and vet records to the insurer's document checklist.",
+                  due=day(3), follow_up=day(0), next_action="Check with the vet for the itemised invoice.",
                   notes="Fictional example. Once documents are complete and submission is authorised, "
                         "submit the claim and keep its reference. Then create a reimbursement follow-up task."),
         make_task("Reschedule personal training sessions", status="Waiting for approval",
                   category="Appointments", due=day(1),
-                  next_action="Confirm the preferred replacement times before calling the gym.",
-                  notes="Fictional example. Check the cancellation policy and ask for approval of any fee. "
-                        "After confirmation, update the calendar and send the new booking details."),
+                  next_action="Which Friday training session should I ask the gym to book?",
+                  notes="The gym offered 9 am or 11 am Pacific time, with no fee for either change. "
+                        "I recommend 9 am so your afternoon stays free."),
         make_task("Arrange a household repair", category="Household", priority="High",
                   next_action="Compare provider availability and request a written quote.",
                   notes="Fictional example. Agree a spending limit before booking. "
@@ -119,11 +129,14 @@ class LocalStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL,
                 priority TEXT NOT NULL, category TEXT NOT NULL, due TEXT NOT NULL,
                 next_action TEXT NOT NULL, notes TEXT NOT NULL, created TEXT NOT NULL,
-                updated TEXT NOT NULL, version INTEGER NOT NULL)""")
+                updated TEXT NOT NULL, version INTEGER NOT NULL, follow_up TEXT NOT NULL DEFAULT '')""")
+            if "follow_up" not in {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}:
+                conn.execute("ALTER TABLE tasks ADD COLUMN follow_up TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -143,13 +156,14 @@ class LocalStore:
     def save(self, task: Task, expected_version: int | None = None) -> None:
         with self.connect() as conn:
             if expected_version is None:
-                conn.execute("""INSERT INTO tasks VALUES (
+                conn.execute("""INSERT INTO tasks (id, title, status, priority, category, due, next_action,
+                    notes, created, updated, version, follow_up) VALUES (
                     :id, :title, :status, :priority, :category, :due, :next_action,
-                    :notes, :created, :updated, :version)""", task)
+                    :notes, :created, :updated, :version, :follow_up)""", task)
             else:
                 result = conn.execute("""UPDATE tasks SET title=:title, status=:status,
                     priority=:priority, category=:category, due=:due, next_action=:next_action,
-                    notes=:notes, updated=:updated, version=:version
+                    notes=:notes, updated=:updated, version=:version, follow_up=:follow_up
                     WHERE id=:id AND version=:expected""", {**task, "expected": expected_version})
                 if result.rowcount != 1:
                     raise ValueError("This task changed or was removed. Close this form, refresh, and try again.")
