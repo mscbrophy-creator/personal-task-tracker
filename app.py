@@ -9,7 +9,7 @@ import csv
 import io
 import os
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import streamlit as st
@@ -121,6 +121,42 @@ def task_form(existing: Task | None = None) -> None:
             finish("Task updated." if existing else "Task added.")
 
 
+@st.dialog("Import example email", width="large")
+def import_example_email(received: date) -> None:
+    invoice_id = "DEMO-1042"
+    source_id = "demo-email-vet-1042"
+    due = received + timedelta(days=7)
+    sender = "Birch Lane Vet <billing@birchlane.example>"
+    subject = f"Invoice {invoice_id} for Milo’s visit"
+    body = (f"Attached is Milo’s itemised invoice for $84.00, payable by {due:%d %b %Y}. "
+            "Please include the invoice number if you submit a pet insurance claim.")
+    st.caption("Fictional household inbox")
+    st.text(f"From: {sender}\nSubject: {subject}\n\n{body}")
+    already_saved = next((t for t in load_tasks() if t["id"] == source_id), None)
+    if already_saved:
+        st.info(f"Already imported as “{already_saved['title']}”.")
+        return
+    with st.form("invoice_review", border=False):
+        st.subheader("Review draft task", anchor=False)
+        title = st.text_input("Task name", value=f"Review Milo’s vet invoice {invoice_id}", max_chars=160)
+        action = st.text_input("Next action", value="Check the $84.00 invoice against the claim requirements.")
+        left, right = st.columns(2)
+        deadline = left.date_input("Invoice due date", value=due, key="invoice_due")
+        follow_up = right.date_input("Follow-up date", value=received, key="invoice_follow")
+        save = st.form_submit_button("Save as task", type="primary", key="invoice_save")
+    if save:
+        try:
+            task = make_task(title, category="Bills and records", due=deadline.isoformat() if deadline else "",
+                             follow_up=follow_up.isoformat() if follow_up else "", next_action=action,
+                             notes=f"Fictional email from {sender}\n{subject}\n{body}")
+        except ValueError as error:
+            st.error(str(error))
+            return
+        task["id"] = source_id
+        save_task(task)
+        finish(f"Invoice {invoice_id} saved as a task.")
+
+
 @st.dialog("Delete task")
 def confirm_delete(task: Task) -> None:
     st.text(task["title"])
@@ -160,8 +196,11 @@ with intro:
     st.title("A little more organised", anchor=False)
     st.markdown("A calm place for the little things that keep life moving.")
     st.caption(f"{on:%A, %d %B %Y}. Errands, appointments, and follow-ups, all together.")
-    if st.button("Add task", icon=":material/add:", type="primary", key="add_task"):
-        task_form()
+    with st.container(horizontal=True):
+        if st.button("Add task", icon=":material/add:", type="primary", key="add_task"):
+            task_form()
+        if DEMO and st.button("Import example email", icon=":material/mail:", key="import_email"):
+            import_example_email(on)
 with illustration:
     st.image(str(APP_DIR / "assets" / "quiet-morning.svg"), width=280, alt="")
 
