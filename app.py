@@ -16,7 +16,7 @@ import streamlit as st
 
 from task_store import (
     CATEGORIES, DECISION_VIEW, PRIORITIES, STATUSES, LocalStore, Task, demo_tasks, due_label,
-    make_task, select_view, sort_tasks, timestamp, today,
+    make_task, select_view, sort_tasks, timestamp, today, weekly_update,
 )
 
 # 1. Settings and data. We will revisit these sections in our Python lessons.
@@ -44,6 +44,12 @@ def load_tasks() -> list[Task]:
 
 
 def save_task(task: Task, previous: Task | None = None) -> None:
+    if task["status"] != "Done":
+        task["completed_on"] = ""
+    elif previous and previous["status"] == "Done":
+        task["completed_on"] = previous.get("completed_on", "")
+    else:
+        task["completed_on"] = today().isoformat()
     if DEMO:
         records = load_tasks()
         if previous is None:
@@ -293,6 +299,10 @@ with st.container(horizontal=True):
                        icon=":material/download:", key="download_tasks", on_click="ignore")
     if st.button("Refresh list", icon=":material/refresh:", key="refresh"):
         st.rerun()
+
+with st.expander("Weekly update draft"):
+    st.caption("Review the past seven days and copy the message for Anne. Includes tasks across all views.")
+    st.code(weekly_update(tasks, on), language=None, wrap_lines=True)
 
 with st.expander("How to use this tracker"):
     st.markdown("""1. **Add task**: enter the errand, status, priority, and an optional due date.

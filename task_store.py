@@ -24,6 +24,7 @@ class Task(TypedDict):
     category: str
     due: str
     follow_up: str
+    completed_on: str
     next_action: str
     notes: str
     created: str
@@ -53,6 +54,7 @@ def make_task(title: str, status: str = "To do", priority: str = "Medium",
     now = timestamp()
     return Task(id=uuid4().hex, title=title, status=status, priority=priority,
                 category=category, due=due, follow_up=follow_up, next_action=next_action.strip(),
+                completed_on=now[:10] if status == "Done" else "",
                 notes=notes.strip(), created=now, updated=now, version=1)
 
 def is_overdue(task: Task, on: date) -> bool:
@@ -91,6 +93,29 @@ def select_view(tasks: list[Task], view: str, on: date) -> list[Task]:
 def sort_tasks(tasks: list[Task]) -> list[Task]:
     return sorted(tasks, key=lambda t: (t["status"] == "Done", t["due"] or "9999-12-31",
                                         PRIORITIES.index(t["priority"]), t["title"].casefold(), t["id"]))
+
+def weekly_update(tasks: list[Task], on: date) -> str:
+    start = on - timedelta(days=6)
+    completed = [task for task in tasks if task["status"] == "Done"
+                 and start.isoformat() <= task.get("completed_on", "") <= on.isoformat()]
+    outstanding = []
+    decisions = []
+    for task in sort_tasks(select_view(tasks, "Open", on)):
+        if task["status"] == "Waiting for approval":
+            question = task["next_action"].strip()
+            decisions.append(f"{task['title']} — {question}" if question else task["title"])
+        else:
+            text = task["title"]
+            if task.get("follow_up"):
+                text += f" (follow up {task['follow_up']})"
+            outstanding.append(text)
+    return "\n".join([
+        f"hi anne, here’s my weekly update for {start:%d %b} to {on:%d %b %Y}.",
+        "",
+        "completed this week: " + ("; ".join(t["title"] for t in completed) or "none recorded."),
+        "still open: " + ("; ".join(outstanding) or "none."),
+        "needs your decision: " + ("; ".join(decisions) or "nothing at the moment."),
+    ])
 
 def demo_tasks(on: date) -> list[Task]:
     def day(offset: int) -> str:
@@ -137,6 +162,8 @@ class LocalStore:
                 updated TEXT NOT NULL, version INTEGER NOT NULL, follow_up TEXT NOT NULL DEFAULT '')""")
             if "follow_up" not in {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}:
                 conn.execute("ALTER TABLE tasks ADD COLUMN follow_up TEXT NOT NULL DEFAULT ''")
+            if "completed_on" not in {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}:
+                conn.execute("ALTER TABLE tasks ADD COLUMN completed_on TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -157,13 +184,13 @@ class LocalStore:
         with self.connect() as conn:
             if expected_version is None:
                 conn.execute("""INSERT INTO tasks (id, title, status, priority, category, due, next_action,
-                    notes, created, updated, version, follow_up) VALUES (
+                    notes, created, updated, version, follow_up, completed_on) VALUES (
                     :id, :title, :status, :priority, :category, :due, :next_action,
-                    :notes, :created, :updated, :version, :follow_up)""", task)
+                    :notes, :created, :updated, :version, :follow_up, :completed_on)""", task)
             else:
                 result = conn.execute("""UPDATE tasks SET title=:title, status=:status,
                     priority=:priority, category=:category, due=:due, next_action=:next_action,
-                    notes=:notes, updated=:updated, version=:version, follow_up=:follow_up
+                    notes=:notes, updated=:updated, version=:version, follow_up=:follow_up, completed_on=:completed_on
                     WHERE id=:id AND version=:expected""", {**task, "expected": expected_version})
                 if result.rowcount != 1:
                     raise ValueError("This task changed or was removed. Close this form, refresh, and try again.")
